@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cost vs Speed Loop</title>
+<script>
+/*
+ * ── EDIT HERE ─────────────────────────────────────────────────────────────
+ * Every text, data point and timing for the loop lives in this one object.
+ * Times are seconds on a loop of `timeline.total`. After editing, preview by
+ * opening this file in a browser, then re-render with `node render.mjs`.
+ *
+ * On-screen copy: no em dashes (house rule for this post).
+ */
+window.CONFIG = {
+  text: {
+    // One string per headline line. Frame 0 shows exactly this, so it is
+    // also the still LinkedIn shows before playback starts.
+    headline: ['You pay more', 'every year.'],
+    // Headline words painted in the brand accent (matched without punctuation).
+    accentWords: ['pay', 'more'],
+    subline: 'Your site gets slower.',
+    closer: ['Sound', 'familiar?'], // one string per line
+    disclaimer: 'Illustrative example',
+    brand: 'WaveWeb', // '' hides the logo and wordmark
+    yearPrefix: 'Year ',
+  },
+
+  // Both series share ONE value scale, 0 to yMax. No dual axis.
+  // Illustrative numbers, not real data.
+  series: {
+    cost: { label: 'Platform cost', values: [100, 128, 162, 205, 260] },
+    speed: { label: 'Mobile speed score', values: [85, 74, 61, 49, 38] },
+  },
+  yMax: 280,
+
+  timeline: {
+    total: 10, // loop length; the last frame flows into frame 0
+    gridStart: 0.45, // frame 0 (headline only) holds until here
+    drawStart: 1.45, // lines draw Year 1 to Year 5
+    drawEnd: 5.0,
+    gapStart: 5.0, gapDur: 0.7, // gradient wipe between the lines
+    pulseStart: 5.45, pulseDur: 0.55, // one gentle pulse once the wipe is done
+    sublineStart: 5.8, // "Your site gets slower."
+    pullBackStart: 6.5, pullBackDur: 0.65, // camera returns to wide
+    recedeStart: 6.7, recedeDur: 0.9, // chart blurs back (depth of field)
+    closerStart: 7.2, // "Sound familiar?"
+    exitStart: 8.85, exitDur: 0.3, // everything clears, then the headline
+    // re-enters and lands exactly on frame 0. Its start is derived from
+    // total, word count and motion.word* so the loop always closes.
+  },
+
+  motion: {
+    wordDur: 0.62, // per-word reveal
+    wordStagger: 0.06,
+    wordBlur: 6, // px, blur-to-sharp on reveal
+    cameraScale: 1.06, // push-in at its closest
+    cameraFollow: 0.12, // 0 = locked, 1 = centred on the line tips
+    recedeScale: 0.965,
+    recedeBlur: 5, // px
+    recedeOpacity: 0.32,
+    textDim: 0.2, // headline + subline opacity behind the closer
+    lineWidth: 6,
+    trailPerSpeed: 0.26, // trail length in px per px/s of tip speed
+    trailMax: 150,
+  },
+
+  // Canvas is 1080 x 1350 (4:5). Positions in px.
+  layout: {
+    width: 1080,
+    height: 1350,
+    margin: 84, // 3 x --step
+    plot: { x0: 168, x1: 852, top: 584, bottom: 1066 },
+    legendTop: 482,
+  },
+};
+</script>
+
+<!--
+  Brand tokens come straight from the site's stylesheet, so this file can
+  never drift from the brand: --bg-dark, --text-on-dark(-muted), --accent,
+  --block, --ink, --border-on-dark, --font-brand. Fonts are the site's own
+  Blauer Nue files, declared the same way as src/layouts/Layout.astro.
+-->
+<link rel="stylesheet" href="../../../src/styles/main.css">
+<style>
+  @font-face {
+    font-family: 'Blauer Nue';
+    src: url('../../../public/fonts/BlauerNue-Medium.woff2') format('woff2');
+    font-weight: 500;
+  }
+  @font-face {
+    font-family: 'Blauer Nue';
+    src: url('../../../public/fonts/BlauerNue-Semibold.woff2') format('woff2');
+    font-weight: 600 700;
+  }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg-dark);
+    overflow: hidden;
+  }
+
+  body.is-preview {
+    display: grid;
+    place-items: center;
+  }
+
+  .stage {
+    position: relative;
+    width: 1080px;
+    height: 1350px;
+    overflow: hidden;
+    background: var(--bg-dark);
+    color: var(--text-on-dark);
+    font-family: var(--font-brand);
+    line-height: 1;
+    flex: none;
+  }
+
+  /* ── Word reveal: each unit slides up from behind a clip-path mask ── */
+  .w {
+    display: inline-block;
+    /* room for descenders and the blur, given back by the negative margin */
+    padding: 0.04em 0.06em 0.2em;
+    margin: -0.04em -0.06em -0.2em;
+    clip-path: inset(0);
+    vertical-align: top;
+  }
+
+  .wi {
+    display: inline-block;
+    will-change: transform, filter, opacity;
+  }
+
+  .copy {
+    position: absolute;
+    left: 84px;
+    right: 84px;
+    top: 84px;
+  }
+
+  .headline {
+    margin: 0;
+    font-size: 120px;
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+  }
+
+  .line {
+    display: block;
+  }
+
+  .accent {
+    color: var(--accent);
+  }
+
+  .subline {
+    margin: 22px 0 0;
+    font-size: 64px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+
+  .legend {
+    position: absolute;
+    left: 84px;
+    display: flex;
+    gap: 44px;
+    font-size: 32px;
+    font-weight: 500;
+    color: var(--text-on-dark-muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .swatch {
+    width: 36px;
+    height: 6px;
+    border-radius: 100px;
+    display: inline-block;
+  }
+
+  .swatch-cost { background: var(--accent); }
+  .swatch-speed { background: var(--block); }
+
+  /* ── Chart layer: everything the camera moves ── */
+  .camera {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+    will-change: transform, filter, opacity;
+  }
+
+  .chart {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+  }
+
+  .year {
+    position: absolute;
+    font-size: 30px;
+    font-weight: 500;
+    color: var(--text-on-dark-muted);
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+
+  /* Value chip that rides the tip of each line. */
+  .chip {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    height: 70px;
+    padding: 0 24px;
+    border-radius: 100px;
+    font-size: 46px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    transform-origin: 0 50%;
+  }
+
+  .chip-cost {
+    background: var(--accent);
+    color: var(--ink);
+  }
+
+  .chip-speed {
+    background: var(--block);
+    color: var(--text-on-dark);
+  }
+
+  /* Odometer: one rolling strip of digits per column. */
+  .odo {
+    display: flex;
+    height: 1.1em;
+  }
+
+  .col {
+    width: 0.664em; /* Blauer Nue's "0", so every column is the same width */
+    height: 1.1em;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(transparent 4%, #000 34%, #000 66%, transparent 96%);
+    mask-image: linear-gradient(transparent 4%, #000 34%, #000 66%, transparent 96%);
+  }
+
+  .strip {
+    display: flex;
+    flex-direction: column;
+    will-change: transform;
+  }
+
+  /* Taller than the window, so a rolling digit clears it before the next arrives. */
+  .digit {
+    height: 1.5em;
+    line-height: 1.5em;
+    text-align: center;
+  }
+
+  /* ── Closing line ── */
+  .closer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    margin: 0;
+    font-size: 150px;
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+    text-align: center;
+    transform-origin: 50% 50%;
+  }
+
+  /* ── Static footer ── */
+  .footer {
+    position: absolute;
+    left: 84px;
+    right: 84px;
+    bottom: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .brand-mark {
+    width: 44px;
+    height: 48px;
+    display: block;
+  }
+
+  .brand-word {
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--text-on-dark);
+  }
+
+  .disclaimer {
+    font-size: 28px;
+    font-weight: 500;
+    color: var(--text-on-dark);
+    opacity: 0.4;
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="camera" id="camera">
+    <svg class="chart" id="chart" width="1080" height="1350" viewBox="0 0 1080 1350" aria-hidden="true">
+      <defs>
+        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="5"/>
+        </filter>
+        <radialGradient id="halo-cost">
+          <stop offset="0" style="stop-color: var(--accent)" stop-opacity="0.34"/>
+          <stop offset="1" style="stop-color: var(--accent)" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="halo-speed">
+          <stop offset="0" style="stop-color: var(--block)" stop-opacity="0.6"/>
+          <stop offset="1" style="stop-color: var(--block)" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="gap-fill" gradientUnits="userSpaceOnUse" x1="0" x2="0">
+          <stop offset="0" style="stop-color: var(--accent)" stop-opacity="0.26"/>
+          <stop offset="1" style="stop-color: var(--block)" stop-opacity="0.42"/>
+        </linearGradient>
+        <linearGradient id="wipe-grad" gradientUnits="userSpaceOnUse" y1="0" y2="0">
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <mask id="wipe" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1350">
+          <rect width="1080" height="1350" fill="url(#wipe-grad)"/>
+        </mask>
+      </defs>
+      <g id="grid"></g>
+      <path id="gap" fill="url(#gap-fill)" mask="url(#wipe)"/>
+      <g id="series-speed"></g>
+      <g id="series-cost"></g>
+    </svg>
+    <div id="years"></div>
+    <div class="chip chip-speed" id="chip-speed"></div>
+    <div class="chip chip-cost" id="chip-cost"></div>
+  </div>
+
+  <div class="legend" id="legend"></div>
+
+  <div class="copy">
+    <h1 class="headline" id="headline"></h1>
+    <p class="subline" id="subline"></p>
+  </div>
+
+  <h2 class="closer" id="closer"></h2>
+
+  <div class="footer">
+    <div class="brand" id="brand">
+      <img class="brand-mark" src="../../../public/WaveWeb_Logo.png" alt="">
+      <span class="brand-word" id="brand-word"></span>
+    </div>
+    <span class="disclaimer" id="disclaimer"></span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const C = window.CONFIG;
+  const T = C.timeline;
+  const M = C.motion;
+  const L = C.layout;
+  const P = L.plot;
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const $ = (id) => document.getElementById(id);
+
+  /* ── Easing ─────────────────────────────────────────────────────────── */
+  function cubicBezier(x1, y1, x2, y2) {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const sx = (t) => ((ax * t + bx) * t + cx) * t;
+    const sy = (t) => ((ay * t + by) * t + cy) * t;
+    const dx = (t) => (3 * ax * t + 2 * bx) * t + cx;
+    return (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 8; i++) {
+        const e = sx(t) - x;
+        if (Math.abs(e) < 1e-7) return sy(t);
+        const d = dx(t);
+        if (Math.abs(d) < 1e-7) break;
+        t -= e / d;
+      }
+      let lo = 0, hi = 1;
+      t = x;
+      for (let i = 0; i < 40; i++) {
+        const v = sx(t);
+        if (Math.abs(v - x) < 1e-7) break;
+        if (x > v) lo = t; else hi = t;
+        t = (lo + hi) / 2;
+      }
+      return sy(t);
+    };
+  }
+
+  // Expo-out is the site's own curve (main.css); in-out is a smooth sine-like curve.
+  const expoOut = cubicBezier(0.16, 1, 0.3, 1);
+  const inOut = cubicBezier(0.65, 0, 0.35, 1);
+  const segEase = cubicBezier(0.5, 0, 0.18, 1);
+  const rollEase = cubicBezier(0.33, 0, 0.15, 1);
+
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const prog = (t, start, dur) => clamp01((t - start) / dur);
+  const lerp = (a, b, k) => a + (b - a) * k;
+
+  /* ── Data → screen ──────────────────────────────────────────────────── */
+  const N = C.series.cost.values.length;
+  const xs = Array.from({ length: N }, (_, i) => P.x0 + (i * (P.x1 - P.x0)) / (N - 1));
+  const yOf = (v) => P.bottom - (v / C.yMax) * (P.bottom - P.top);
+
+  // Monotone cubic (Fritsch-Carlson): smooth, but never overshoots the data.
+  function monotone(px, py) {
+    const n = px.length, d = [], m = [];
+    for (let i = 0; i < n - 1; i++) d[i] = (py[i + 1] - py[i]) / (px[i + 1] - px[i]);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (let i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+      if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+    }
+    return (x) => {
+      let i = 0;
+      while (i < n - 2 && x > px[i + 1]) i++;
+      const h = px[i + 1] - px[i], t = (x - px[i]) / h;
+      const t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * py[i] + (t3 - 2 * t2 + t) * h * m[i]
+        + (-2 * t3 + 3 * t2) * py[i + 1] + (t3 - t2) * h * m[i + 1];
+    };
+  }
+
+  const SERIES = ['speed', 'cost'].map((key) => {
+    const s = C.series[key];
+    const ys = s.values.map(yOf);
+    return {
+      key,
+      values: s.values,
+      ys,
+      curve: monotone(xs, ys),
+      rising: s.values[N - 1] >= s.values[0],
+      color: key === 'cost' ? 'var(--accent)' : 'var(--block)',
+    };
+  });
+  const byKey = Object.fromEntries(SERIES.map((s) => [s.key, s]));
+
+  // Points along a curve from xa to xb, every 4px plus both ends.
+  function samples(curve, xa, xb) {
+    const pts = [[xa, curve(xa)]];
+    for (let x = xa + 4; x < xb; x += 4) pts.push([x, curve(x)]);
+    pts.push([xb, curve(xb)]);
+    return pts;
+  }
+  const toPath = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
+  const pathTo = (curve, xa, xb) => (xb <= xa + 0.01 ? '' : toPath(samples(curve, xa, xb)));
+
+  /* ── Build the DOM ──────────────────────────────────────────────────── */
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const svgEl = (tag, attrs) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  };
+
+  // A reveal unit: an outer clip-path mask with the moving content inside.
+  function maskUnit(content, extraClass) {
+    const w = el('span', 'w' + (extraClass ? ' ' + extraClass : ''));
+    const wi = el('span', 'wi');
+    if (typeof content === 'string') wi.textContent = content;
+    else wi.append(content);
+    w.append(wi);
+    return { w, wi };
+  }
+
+  const strip = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const accentSet = new Set(C.text.accentWords.map(strip));
+
+  function buildWords(container, lines, accent) {
+    const units = [];
+    lines.forEach((line) => {
+      const ln = el('span', 'line');
+      line.split(' ').forEach((word, i) => {
+        const u = maskUnit(word, accent && accentSet.has(strip(word)) ? 'accent' : '');
+        if (i) ln.append(' ');
+        ln.append(u.w);
+        units.push(u.wi);
+      });
+      container.append(ln);
+    });
+    return units;
+  }
+
+  const headlineWords = buildWords($('headline'), C.text.headline, true);
+  const sublineWords = buildWords($('subline'), [C.text.subline], false);
+  const closerWords = buildWords($('closer'), C.text.closer, false);
+
+  $('disclaimer').textContent = C.text.disclaimer;
+  if (C.text.brand) $('brand-word').textContent = C.text.brand;
+  else $('brand').style.visibility = 'hidden';
+
+  // Legend
+  const legend = $('legend');
+  legend.style.top = L.legendTop + 'px';
+  const legendUnits = ['cost', 'speed'].map((key) => {
+    const item = el('span', 'legend-item');
+    item.append(el('span', 'swatch swatch-' + key), el('span', '', C.series[key].label));
+    const u = maskUnit(item);
+    legend.append(u.w);
+    return u.wi;
+  });
+
+  // Grid: horizontal rules across the content width, baseline included.
+  const GRID_STEPS = 4;
+  const gridLines = [];
+  for (let i = 0; i <= GRID_STEPS; i++) {
+    const y = yOf((C.yMax * i) / GRID_STEPS);
+    const ln = svgEl('line', {
+      x1: L.margin, x2: L.margin, y1: y, y2: y,
+      stroke: 'var(--text-on-dark)',
+      'stroke-opacity': i === 0 ? 0.24 : 0.1,
+      'stroke-width': 2,
+    });
+    $('grid').append(ln);
+    gridLines.push(ln);
+  }
+  const gridRight = L.width - L.margin;
+
+  // Year labels under each data point
+  const yearUnits = xs.map((x, i) => {
+    const lab = el('div', 'year');
+    lab.style.left = x + 'px';
+    lab.style.top = P.bottom + 26 + 'px';
+    const u = maskUnit(C.text.yearPrefix + (i + 1));
+    lab.append(u.w);
+    $('years').append(lab);
+    return u.wi;
+  });
+
+  // Gap gradient spans the data's vertical extent.
+  const allYs = SERIES.flatMap((s) => s.ys);
+  $('gap-fill').setAttribute('y1', Math.min(...allYs));
+  $('gap-fill').setAttribute('y2', Math.max(...allYs));
+
+  // Per-series marks
+  const TRAIL_SLICES = 12;
+  SERIES.forEach((s) => {
+    const g = $('series-' + s.key);
+    s.line = svgEl('path', {
+      fill: 'none', stroke: s.color, 'stroke-width': M.lineWidth,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    });
+    s.trailGlow = svgEl('g', { filter: 'url(#glow)' });
+    s.trailCore = svgEl('g', {});
+    s.glowSlices = [];
+    s.coreSlices = [];
+    for (let i = 0; i < TRAIL_SLICES; i++) {
+      const a = svgEl('path', { fill: 'none', stroke: s.color, 'stroke-width': 16, 'stroke-linecap': 'round' });
+      const b = svgEl('path', { fill: 'none', stroke: 'var(--text-on-dark)', 'stroke-width': 3, 'stroke-linecap': 'round' });
+      s.trailGlow.append(a);
+      s.trailCore.append(b);
+      s.glowSlices.push(a);
+      s.coreSlices.push(b);
+    }
+    s.markers = s.ys.map((y, i) => {
+      const c = svgEl('circle', { cx: xs[i], cy: y, r: 7, fill: s.color, stroke: 'var(--bg-dark)', 'stroke-width': 3 });
+      return c;
+    });
+    s.halo = svgEl('circle', { r: 34, fill: `url(#halo-${s.key})` });
+    s.dot = svgEl('circle', { r: 10, fill: s.color, stroke: 'var(--bg-dark)', 'stroke-width': 3 });
+    g.append(s.line, s.trailGlow, s.trailCore, ...s.markers, s.halo, s.dot);
+
+    // Odometer chip
+    s.chip = $('chip-' + s.key);
+    const odo = el('div', 'odo');
+    const maxV = Math.max(...s.values.map(Math.abs));
+    const cols = String(Math.round(maxV)).length;
+    s.cols = [];
+    for (let c = 0; c < cols; c++) {
+      const place = 10 ** (cols - 1 - c);
+      const col = el('div', 'col');
+      const st = el('div', 'strip');
+      for (let k = 0; k < 30; k++) st.append(el('div', 'digit', String(k % 10)));
+      col.append(st);
+      odo.append(col);
+      s.cols.push({ place, col, strip: st });
+    }
+    s.chip.append(odo);
+  });
+
+  // The gap: along the cost line, then back along the speed line.
+  const gapPath = toPath([
+    ...samples(byKey.cost.curve, P.x0, P.x1),
+    ...samples(byKey.speed.curve, P.x0, P.x1).reverse(),
+  ]) + 'Z';
+
+  /* ── Timing helpers ─────────────────────────────────────────────────── */
+  const drawDur = T.drawEnd - T.drawStart;
+  const SEGS = N - 1;
+  const segDur = drawDur / SEGS;
+  const headlineCount = headlineWords.length;
+  const headlineStart = T.total - (M.wordDur + M.wordStagger * (headlineCount - 1));
+  const exitEnd = T.exitStart + T.exitDur;
+
+  // Tip x: year by year. Each segment eases, mixed with a little linear so
+  // the tip never stops dead between years.
+  function tipX(t) {
+    const u = clamp01((t - T.drawStart) / drawDur);
+    if (u >= 1) return P.x1;
+    const seg = Math.min(SEGS - 1, Math.floor(u * SEGS));
+    const local = u * SEGS - seg;
+    const e = 0.3 * local + 0.7 * segEase(local);
+    return lerp(xs[seg], xs[seg + 1], e);
+  }
+
+  // Odometer column position (in digit steps, may run past 0..9 mid-roll).
+  function digitAt(v, place) {
+    return Math.floor(Math.round(v) / place) % 10;
+  }
+  function colPos(s, colIdx, t) {
+    const { place } = s.cols[colIdx];
+    const nCols = s.cols.length;
+    let pos = digitAt(s.values[0], place);
+    for (let k = 0; k < SEGS; k++) {
+      const from = s.values[k], to = s.values[k + 1];
+      const a = digitAt(from, place), b = digitAt(to, place);
+      let delta = 0;
+      if (to > from) delta = (b - a + 10) % 10;
+      else if (to < from) delta = -((a - b + 10) % 10);
+      // lowest column rolls first, higher ones follow
+      const start = T.drawStart + k * segDur + 0.03 + (nCols - 1 - colIdx) * 0.06;
+      const q = rollEase(prog(t, start, segDur * 0.72));
+      pos = digitAt(from, place) + delta * q;
+      if (q < 1) return pos;
+    }
+    return pos;
+  }
+
+  function reveal(unit, p) {
+    unit.style.transform = `translateY(${((1 - p) * 112).toFixed(3)}%)`;
+    const b = (1 - p) * M.wordBlur;
+    unit.style.filter = b > 0.05 ? `blur(${b.toFixed(2)}px)` : 'none';
+    unit.style.opacity = clamp01(p * 1.6).toFixed(3);
+  }
+
+  function revealWords(units, t, start) {
+    units.forEach((u, i) => reveal(u, expoOut(prog(t, start + i * M.wordStagger, M.wordDur))));
+  }
+
+  const setAttrs = (node, attrs) => { for (const k in attrs) node.setAttribute(k, attrs[k]); };
+
+  /* ── The frame function: pure function of t ─────────────────────────── */
+  function renderAt(tIn) {
+    const t = ((tIn % T.total) + T.total) % T.total;
+
+    // Global phase values
+    const recede = inOut(prog(t, T.recedeStart, T.recedeDur));
+    const exit = inOut(prog(t, T.exitStart, T.exitDur));
+    const cleared = t >= exitEnd;
+
+    /* Headline: fully set from frame 0; re-enters at the end of the loop. */
+    const head = $('headline');
+    if (t >= headlineStart) {
+      revealWords(headlineWords, t, headlineStart);
+      head.style.opacity = 1;
+      head.style.filter = 'none';
+    } else {
+      headlineWords.forEach((u) => reveal(u, 1));
+      const o = lerp(1, M.textDim, recede) * (1 - exit);
+      head.style.opacity = o.toFixed(3);
+      const b = recede * 3 + exit * 4;
+      head.style.filter = b > 0.05 ? `blur(${b.toFixed(2)}px)` : 'none';
+    }
+
+    /* Subline */
+    const sub = $('subline');
+    revealWords(sublineWords, t, T.sublineStart);
+    sub.style.opacity = cleared ? 0 : (lerp(1, M.textDim, recede) * (1 - exit)).toFixed(3);
+    const sb = recede * 3 + exit * 4;
+    sub.style.filter = sb > 0.05 ? `blur(${sb.toFixed(2)}px)` : 'none';
+
+    /* Grid, year labels, legend: fast staggered reveal before the lines. */
+    gridLines.forEach((ln, i) => {
+      const p = expoOut(prog(t, T.gridStart + i * 0.07, 0.6));
+      ln.setAttribute('x2', lerp(L.margin, gridRight, p).toFixed(2));
+    });
+    yearUnits.forEach((u, i) => reveal(u, expoOut(prog(t, T.gridStart + 0.22 + i * M.wordStagger, M.wordDur))));
+    legendUnits.forEach((u, i) => reveal(u, expoOut(prog(t, T.gridStart + 0.3 + i * 0.1, M.wordDur))));
+
+    /* Lines */
+    const xTip = tipX(t);
+    const drawing = t >= T.drawStart;
+    const vel = (tipX(t + 1 / 120) - tipX(t - 1 / 120)) * 60; // px/s
+    const trailLen = Math.min(M.trailMax, Math.max(0, vel * M.trailPerSpeed));
+    const haloFade = 1 - inOut(prog(t, T.drawEnd, 0.5));
+    const dotPop = expoOut(prog(t, T.drawStart, 0.4));
+
+    SERIES.forEach((s) => {
+      s.line.setAttribute('d', drawing ? pathTo(s.curve, P.x0, xTip) : '');
+      const ty = s.curve(xTip);
+
+      // Fading trail: slices from the tail (faint) to the tip (bright).
+      const xa = Math.max(P.x0, xTip - trailLen);
+      const span = xTip - xa;
+      for (let i = 0; i < TRAIL_SLICES; i++) {
+        const k0 = i / TRAIL_SLICES, k1 = (i + 1) / TRAIL_SLICES;
+        const d = drawing && span > 1 ? pathTo(s.curve, xa + span * k0, xa + span * k1 + 0.5) : '';
+        const w = (i + 1) / TRAIL_SLICES;
+        setAttrs(s.glowSlices[i], { d, 'stroke-opacity': (w * w * 0.38).toFixed(3) });
+        setAttrs(s.coreSlices[i], { d, 'stroke-opacity': (w * w * 0.5).toFixed(3) });
+      }
+
+      // Year markers pop in as the tip reaches them.
+      s.markers.forEach((m, i) => {
+        const reach = T.drawStart + i * segDur;
+        const p = expoOut(prog(t, reach, 0.35));
+        setAttrs(m, { r: (7 * p).toFixed(2), opacity: p > 0 ? 1 : 0 });
+      });
+
+      setAttrs(s.dot, { cx: xTip, cy: ty, r: (10 * dotPop).toFixed(2), opacity: drawing ? 1 : 0 });
+      setAttrs(s.halo, { cx: xTip, cy: ty, opacity: (drawing ? dotPop * haloFade : 0).toFixed(3) });
+
+      // Odometer digits
+      s.cols.forEach((c, ci) => {
+        const pos = colPos(s, ci, t);
+        const v = Math.abs(colPos(s, ci, t + 1 / 60) - pos) * 60; // digits/s
+        c.strip.style.transform = `translateY(${(-(10 + pos) * 1.5 - 0.2).toFixed(4)}em)`;
+        const b = Math.min(0.8, v * 0.04);
+        c.strip.style.filter = b > 0.05 ? `blur(${b.toFixed(2)}px)` : 'none';
+      });
+    });
+
+    /* Chips ride the tips; pushed apart only when the tips are close. */
+    const cost = byKey.cost, speed = byKey.speed;
+    const cy = cost.curve(xTip), sy = speed.curve(xTip);
+    const chipH = 70, sep = Math.max(0, (chipH + 12 - (sy - cy)) / 2);
+    const chipIn = expoOut(prog(t, T.drawStart, 0.5));
+    [[cost, cy - sep], [speed, sy + sep]].forEach(([s, y]) => {
+      s.chip.style.left = xTip + 24 + 'px';
+      s.chip.style.top = y + 'px';
+      s.chip.style.opacity = drawing ? chipIn.toFixed(3) : 0;
+      s.chip.style.transform = `translateY(-50%) scale(${lerp(0.9, 1, chipIn).toFixed(4)})`;
+    });
+
+    /* Gap: soft gradient wipe left to right, then one gentle pulse. */
+    const gp = expoOut(prog(t, T.gapStart, T.gapDur));
+    const feather = 160;
+    const edge = lerp(P.x0, P.x1 + feather, gp);
+    setAttrs($('wipe-grad'), { x1: edge - feather, x2: edge });
+    $('gap').setAttribute('d', gp > 0 ? gapPath : '');
+    const pulse = Math.sin(Math.PI * inOut(prog(t, T.pulseStart, T.pulseDur)));
+    $('gap').style.opacity = (gp > 0 ? 0.62 + 0.38 * pulse : 0).toFixed(3);
+
+    /* Camera: slow push-in that drifts after the tips, pulled back before the closer. */
+    const push = inOut(prog(t, T.drawStart, T.pullBackStart - T.drawStart));
+    const back = inOut(prog(t, T.pullBackStart, T.pullBackDur));
+    const amount = push * (1 - back);
+    const g = inOut(prog(t, T.drawStart, drawDur)); // smooth stand-in for the tip
+    const gx = lerp(P.x0, P.x1, g);
+    const ax = (P.x0 + P.x1) / 2, ay = (P.top + P.bottom) / 2;
+    const midY = (cost.curve(gx) + speed.curve(gx)) / 2;
+    const fx = ax + M.cameraFollow * amount * (gx - ax);
+    const fy = ay + M.cameraFollow * amount * (midY - ay);
+    const s = 1 + (M.cameraScale - 1) * amount;
+    // Recede: scale the whole camera frame back around the canvas centre.
+    const r = lerp(1, M.recedeScale, recede);
+    const cx = L.width / 2, cyy = L.height / 2;
+    const S = r * s;
+    const tx = r * (ax - fx * s - cx) + cx;
+    const tyy = r * (ay - fy * s - cyy) + cyy;
+    const cam = $('camera');
+    cam.style.transform = `translate(${tx.toFixed(3)}px, ${tyy.toFixed(3)}px) scale(${S.toFixed(5)})`;
+    const camBlur = recede * M.recedeBlur + exit * 2;
+    cam.style.filter = camBlur > 0.05 ? `blur(${camBlur.toFixed(2)}px)` : 'none';
+    cam.style.opacity = cleared ? 0 : (lerp(1, M.recedeOpacity, recede) * (1 - exit)).toFixed(3);
+
+    const leg = $('legend');
+    leg.style.opacity = cleared ? 0 : (lerp(1, M.recedeOpacity, recede) * (1 - exit)).toFixed(3);
+    leg.style.filter = camBlur > 0.05 ? `blur(${camBlur.toFixed(2)}px)` : 'none';
+
+    /* Closer: masked word reveal while the line scales from 95% to 100%. */
+    const closer = $('closer');
+    revealWords(closerWords, t, T.closerStart);
+    const cs = lerp(0.95, 1, expoOut(prog(t, T.closerStart, 0.95)));
+    closer.style.transform = `translateY(-50%) scale(${cs.toFixed(4)})`;
+    closer.style.opacity = cleared ? 0 : (1 - exit).toFixed(3);
+    closer.style.filter = exit > 0.01 ? `blur(${(exit * 6).toFixed(2)}px)` : 'none';
+  }
+
+  window.renderAt = renderAt;
+  window.loopInfo = { total: T.total, headlineStart };
+
+  /* ── Preview vs capture ─────────────────────────────────────────────── */
+  const params = new URLSearchParams(location.search);
+  const capture = params.has('capture');
+  const frozen = params.has('t') ? parseFloat(params.get('t')) : null;
+  window.animationReady = document.fonts.ready.then(() => {
+    renderAt(frozen ?? 0);
+    return true;
+  });
+
+  if (!capture) {
+    document.body.classList.add('is-preview');
+    const stage = $('stage');
+    const fit = () => {
+      const k = Math.min(innerWidth / L.width, innerHeight / L.height);
+      stage.style.transform = `scale(${k})`;
+      stage.style.margin = `${(L.height * (k - 1)) / 2}px ${(L.width * (k - 1)) / 2}px`;
+    };
+    fit();
+    addEventListener('resize', fit);
+    if (frozen == null) {
+      let paused = false, offset = 0, last = performance.now();
+      addEventListener('keydown', (e) => {
+        if (e.code === 'Space') paused = !paused;
+        if (e.code === 'ArrowRight') offset += 1 / 30;
+        if (e.code === 'ArrowLeft') offset -= 1 / 30;
+      });
+      window.animationReady.then(() => {
+        const tick = (now) => {
+          if (!paused) offset += (now - last) / 1000;
+          last = now;
+          renderAt(offset);
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    }
+  }
+})();
+</script>
+</body>
+</html>
